@@ -1537,6 +1537,23 @@ function OrderCard({order:o,item,onClose,onPause,onResume,onEditTimes,onSwap,isA
   const totalBreakMins=(o.break_minutes||0)+currentBreakMins;
   const elapsedMins=minsTo(o.start_datetime,nowISO());
   const workMins=Math.max(elapsedMins-totalBreakMins,0);
+  // ── Expected / Balance / Plan strip (std-based target, not an actual count) ──
+  const tgtStd=Number(item?.std_minutes)||0;
+  const tgtPlan=Number(o.production_qty)||0;
+  const tgtOn=o.status==="In Progress"&&tgtStd>0&&tgtPlan>0;
+  let tgt=null;
+  if(tgtOn){
+    const curEmp=o.num_employees||1;
+    const segs=o.employee_segments||[];
+    const doneSegs=segs.length>1?segs.slice(0,-1):[];
+    const doneWork=doneSegs.reduce((a,s)=>a+(s.working_minutes||0),0);
+    const empMins=doneSegs.reduce((a,s)=>a+(s.working_minutes||0)*(s.num_employees||1),0)+Math.max(workMins-doneWork,0)*curEmp;
+    const needEmpMins=tgtPlan*tgtStd;
+    const exp=Math.min(tgtPlan,Math.floor(empMins/tgtStd));
+    const overMins=Math.max(0,(empMins-needEmpMins)/curEmp);
+    const leftMins=Math.max(0,(needEmpMins-empMins)/curEmp);
+    tgt={exp,bal:tgtPlan-exp,over:overMins,left:leftMins,pct:Math.min(100,exp/tgtPlan*100)};
+  }
   return(
     <div style={{background:"#1A1D27",border:`1px solid ${isPaused?"rgba(255,149,0,.3)":"#2A2F45"}`,borderRadius:8,padding:"14px 16px",borderLeft:`3px solid ${sc.dot}`}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:10,marginBottom:10}}>
@@ -1591,6 +1608,35 @@ function OrderCard({order:o,item,onClose,onPause,onResume,onEditTimes,onSwap,isA
           </div>
         ))}
       </div>
+
+      {/* Expected / Balance / Plan strip */}
+      {tgt&&(()=>{
+        const isOver=tgt.over>=1, isDone=tgt.exp>=tgtPlan;
+        const c=isOver?"#FF9500":isDone?"#00D4AA":"#7B8CFF";
+        const cell=(lbl,val)=>(
+          <div style={{display:"flex",flexDirection:"column",minWidth:56}}>
+            <span style={{fontSize:9,letterSpacing:1,textTransform:"uppercase",color:c,fontWeight:700}}>{lbl}</span>
+            <span style={{fontSize:15,fontWeight:700,color:c,fontVariantNumeric:"tabular-nums"}}>{val}</span>
+          </div>
+        );
+        return(
+          <div style={{display:"flex",alignItems:"center",gap:"8px 16px",flexWrap:"wrap",background:"#13161F",border:`1px solid ${c}55`,borderRadius:6,padding:"8px 12px",marginBottom:10}}>
+            {cell("Expected",tgt.exp)}
+            {cell("Balance",tgt.bal)}
+            {cell("Plan",tgtPlan)}
+            <span style={{flex:1,minWidth:120,height:6,background:"#2A2F45",borderRadius:3,overflow:"hidden"}}>
+              <span style={{display:"block",height:"100%",width:`${tgt.pct}%`,background:c,borderRadius:3}}/>
+            </span>
+            {isOver
+              ?<span style={{fontSize:9,fontWeight:700,color:"#FF9500",background:"rgba(255,149,0,.1)",border:"1px solid rgba(255,149,0,.4)",padding:"1px 7px",borderRadius:10,whiteSpace:"nowrap"}}>Over by {fmtMins(tgt.over)}</span>
+              :isDone
+                ?<span style={{fontSize:9,fontWeight:700,color:"#00D4AA",background:"rgba(0,212,170,.1)",border:"1px solid rgba(0,212,170,.35)",padding:"1px 7px",borderRadius:10,whiteSpace:"nowrap"}}>Std time reached</span>
+                :isPaused
+                  ?<span style={{fontSize:10,color:"#FF9500",whiteSpace:"nowrap"}}>⏸ Paused</span>
+                  :<span style={{fontSize:10,color:"#8B90A8",whiteSpace:"nowrap"}}>Std finish <b style={{color:"#E8EAF0",fontWeight:600}}>{fmtT(new Date(Date.now()+tgt.left*60000).toISOString())}</b></span>}
+          </div>
+        );
+      })()}
 
       {/* Pause banner */}
       {isPaused&&(
