@@ -1540,7 +1540,7 @@ function OrderCard({order:o,item,onClose,onPause,onResume,onEditTimes,onSwap,isA
   // ── Expected / Balance / Plan strip (std-based target, not an actual count) ──
   const tgtStd=Number(item?.std_minutes)||0;
   const tgtPlan=Number(o.production_qty)||0;
-  const tgtOn=o.status==="In Progress"&&tgtStd>0&&tgtPlan>0;
+  const tgtOn=isAdmin&&o.status==="In Progress"&&tgtStd>0&&tgtPlan>0; // admin-only strip
   let tgt=null;
   if(tgtOn){
     const curEmp=o.num_employees||1;
