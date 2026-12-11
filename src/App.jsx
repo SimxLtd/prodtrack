@@ -52,11 +52,17 @@ const sbAll = async (table, query="") => {
   while(true){ const p=await sb(`${table}?${query?query+"&":""}limit=${PAGE}&offset=${from}`); all=all.concat(p); if(p.length<PAGE) break; from+=PAGE; }
   return all;
 };
+// ── Secure user functions (passwords are hashed in Supabase; the table is closed to direct access) ──
+const rpc = (fn,args) => sb(`rpc/${fn}`,{method:"POST",body:JSON.stringify(args)});
+let _adminCred = null; // admin login kept in memory only, sent with admin actions so the database can verify it
+const admArgs = () => ({p_admin_user:_adminCred?.u||"", p_admin_pw:_adminCred?.p||""});
 const db = {
-  getUsers:       ()      => sbAll("pt_users","order=full_name.asc"),
-  addUser:        (u)     => sb("pt_users",{method:"POST",body:JSON.stringify(u)}),
-  updateUser:     (id,u)  => sb(`pt_users?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(u)}),
-  loginUser:      (u,p)   => sb(`pt_users?username=eq.${encodeURIComponent(u)}&password=eq.${encodeURIComponent(p)}&active=eq.true`),
+  getUsers:       ()      => rpc("pt_list_users",admArgs()).then(r=>r||[]),
+  addUser:        (u)     => rpc("pt_add_user",{...admArgs(),p_username:u.username,p_password:u.password,p_full_name:u.full_name,p_role:u.role}).then(r=>[r]),
+  updateUser:     (id,u)  => ("password" in u)
+                              ? rpc("pt_set_password",{...admArgs(),p_user_id:String(id),p_password:u.password})
+                              : rpc("pt_set_user_active",{...admArgs(),p_user_id:String(id),p_active:!!u.active}),
+  loginUser:      (u,p)   => rpc("pt_login",{p_username:u,p_password:p}).then(r=>r?[r]:[]),
   getItems:       ()      => sbAll("pt_items","active=eq.true&order=id.asc"),
   addItem:        (i)     => sb("pt_items",{method:"POST",body:JSON.stringify(i)}),
   updateItem:     (id,i)  => sb(`pt_items?id=eq.${id}`,{method:"PATCH",body:JSON.stringify(i)}),
@@ -271,7 +277,7 @@ function LoginScreen({onLogin}){
   const go=async()=>{
     if(!u||!p){setErr("Please enter username and password.");return;}
     setLoading(true);setErr("");
-    try{ const r=await db.loginUser(u.trim(),p.trim()); r.length?onLogin(r[0]):setErr("Invalid username or password."); }
+    try{ const r=await db.loginUser(u.trim(),p.trim()); if(r.length){ _adminCred=r[0].role==="admin"?{u:u.trim(),p:p.trim()}:null; onLogin(r[0]); } else setErr("Invalid username or password."); }
     catch(e){setErr("Connection error. Please try again.");}
     setLoading(false);
   };
@@ -308,7 +314,7 @@ function LoginScreen({onLogin}){
 export default function App(){
   const [user,setUser]=useState(null);
   if(!user) return <LoginScreen onLogin={setUser}/>;
-  return <ProductionScheduler user={user} onLogout={()=>setUser(null)}/>;
+  return <ProductionScheduler user={user} onLogout={()=>{_adminCred=null;setUser(null);}}/>;
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -2150,7 +2156,7 @@ function AdminPanel({items,setItems,employees,setEmployees,lines,setLines,showTo
     setSaving(false);
   };
   const toggleUser=async u=>{ try{ await db.updateUser(u.id,{active:!u.active}); setUsers(p=>p.map(x=>x.id===u.id?{...x,active:!x.active}:x)); showToast(u.active?"Deactivated.":"Activated."); }catch{showToast("Failed.","error");} };
-  const resetPw=async(u,pw)=>{ if(!pw)return; try{ await db.updateUser(u.id,{password:pw}); showToast(`Password updated for ${u.username}.`); }catch{showToast("Failed.","error");} };
+  const resetPw=async(u,pw)=>{ if(!pw)return; try{ await db.updateUser(u.id,{password:pw}); if(_adminCred&&u.username===_adminCred.u)_adminCred.p=pw.trim(); showToast(`Password updated for ${u.username}.`); }catch{showToast("Failed.","error");} };
 
   // Items
   const addItem=async()=>{
