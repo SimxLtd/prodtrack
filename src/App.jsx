@@ -53,7 +53,11 @@ const sbAll = async (table, query="") => {
   return all;
 };
 // ── Secure user functions (passwords are hashed in Supabase; the table is closed to direct access) ──
-const rpc = (fn,args) => sb(`rpc/${fn}`,{method:"POST",body:JSON.stringify(args)});
+const rpc = async (fn,args) => { // functions report problems as {error:"…"}; turn those into thrown errors
+  const r = await sb(`rpc/${fn}`,{method:"POST",body:JSON.stringify(args)});
+  if(r && typeof r==="object" && !Array.isArray(r) && r.error) throw new Error(r.error);
+  return r;
+};
 let _adminCred = null; // admin login kept in memory only, sent with admin actions so the database can verify it
 const admArgs = () => ({p_admin_user:_adminCred?.u||"", p_admin_pw:_adminCred?.p||""});
 const db = {
@@ -278,7 +282,7 @@ function LoginScreen({onLogin}){
     if(!u||!p){setErr("Please enter username and password.");return;}
     setLoading(true);setErr("");
     try{ const r=await db.loginUser(u.trim(),p.trim()); if(r.length){ _adminCred=r[0].role==="admin"?{u:u.trim(),p:p.trim()}:null; onLogin(r[0]); } else setErr("Invalid username or password."); }
-    catch(e){setErr("Connection error. Please try again.");}
+    catch(e){setErr(e.message&&e.message.startsWith("Too many")?e.message:"Connection error. Please try again.");}
     setLoading(false);
   };
   return(
@@ -2150,13 +2154,14 @@ function AdminPanel({items,setItems,employees,setEmployees,lines,setLines,showTo
   const addUser=async()=>{
     const{username,password,full_name,role}=newUser;
     if(!username||!password||!full_name){showToast("All fields required.","error");return;}
+    if(password.trim().length<8){showToast("Password must be at least 8 characters.","error");return;}
     setSaving(true);
     try{ const r=await db.addUser({username:username.trim().toLowerCase(),password:password.trim(),full_name:full_name.trim(),role}); setUsers(p=>[...p,r[0]]); setNewUser({username:"",password:"",full_name:"",role:"worker"}); showToast("User added."); }
     catch(e){showToast("Failed: "+e.message,"error");}
     setSaving(false);
   };
   const toggleUser=async u=>{ try{ await db.updateUser(u.id,{active:!u.active}); setUsers(p=>p.map(x=>x.id===u.id?{...x,active:!x.active}:x)); showToast(u.active?"Deactivated.":"Activated."); }catch{showToast("Failed.","error");} };
-  const resetPw=async(u,pw)=>{ if(!pw)return; try{ await db.updateUser(u.id,{password:pw}); if(_adminCred&&u.username===_adminCred.u)_adminCred.p=pw.trim(); showToast(`Password updated for ${u.username}.`); }catch{showToast("Failed.","error");} };
+  const resetPw=async(u,pw)=>{ if(!pw)return; if(pw.trim().length<8){showToast("Password must be at least 8 characters.","error");return;} try{ await db.updateUser(u.id,{password:pw.trim()}); if(_adminCred&&u.username===_adminCred.u)_adminCred.p=pw.trim(); showToast(`Password updated for ${u.username}.`); }catch{showToast("Failed.","error");} };
 
   // Items
   const addItem=async()=>{
