@@ -114,7 +114,7 @@ async function idbGetOrders(){
   try{const d=await openIDB();const tx=d.transaction("orders","readonly");const st=tx.objectStore("orders");return new Promise((r,j)=>{const q=st.getAll();q.onsuccess=()=>r(q.result);q.onerror=j;});}catch(e){console.warn("idbGetOrders:",e);return[];}
 }
 async function idbSavePlanned(orders){
-  try{const d=await openIDB();const tx=d.transaction("plannedOrders","readwrite");const st=tx.objectStore("plannedOrders");orders.forEach(o=>st.put(o));await new Promise((r,j)=>{tx.oncomplete=r;tx.onerror=j;});}catch(e){console.warn("idbSavePlanned:",e);}
+  try{const d=await openIDB();const tx=d.transaction("plannedOrders","readwrite");const st=tx.objectStore("plannedOrders");st.clear();orders.forEach(o=>st.put(o));await new Promise((r,j)=>{tx.oncomplete=r;tx.onerror=j;});}catch(e){console.warn("idbSavePlanned:",e);}
 }
 async function idbGetPlanned(){
   try{const d=await openIDB();const tx=d.transaction("plannedOrders","readonly");const st=tx.objectStore("plannedOrders");return new Promise((r,j)=>{const q=st.getAll();q.onsuccess=()=>r(q.result);q.onerror=j;});}catch(e){console.warn("idbGetPlanned:",e);return[];}
@@ -2217,6 +2217,7 @@ function AdminPanel({items,setItems,employees,setEmployees,lines,setLines,showTo
           const ex=existing[0];
           if(ex.status==="started"||ex.status==="completed"){ protected_++; continue; }
           const updatePayload={
+            ...(ex.status==="cancelled"?{status:"pending"}:{}), // re-uploading a cancelled order brings it back
             item_id:payload.item_id, item_name:payload.item_name,
             line_id:resolvedLineId, line_name:resolvedLineName,
             production_qty:payload.production_qty,
@@ -2246,7 +2247,8 @@ function AdminPanel({items,setItems,employees,setEmployees,lines,setLines,showTo
     if(failedRows.length>0) setTimeout(()=>showToast("Error: "+failedRows[0],"error"),3600);
     setSaving(false);
   };
-  const delPlanned=async id=>{ try{ await db.deletePlanned(id); setPlanned(p=>p.filter(x=>x.id!==id)); showToast("Removed."); }catch(e){showToast("Failed: "+e.message,"error"); console.error("deletePlanned error:",e);} };
+  // Cancel instead of delete: the row is kept with status "cancelled" (hidden from lists and searches)
+  const delPlanned=async id=>{ try{ await db.updatePlanned(id,{status:"cancelled"}); setPlanned(p=>p.map(x=>x.id===id?{...x,status:"cancelled"}:x)); showToast("Planned order cancelled."); }catch(e){showToast("Failed: "+e.message,"error"); console.error("cancelPlanned error:",e);} };
 
   const filtItems=itemSearch.trim()?items.filter(i=>i.id.toLowerCase().includes(itemSearch.toLowerCase())||i.name.toLowerCase().includes(itemSearch.toLowerCase())):items;
   const statusColor={pending:"#7B8CFF",started:"#FFC107",completed:"#00D4AA"};
@@ -2328,8 +2330,8 @@ function AdminPanel({items,setItems,employees,setEmployees,lines,setLines,showTo
             {loadingP?<div style={{padding:"12px 16px",color:"#4A4F65"}}>Loading…</div>:(()=>{
               const todayNZ=new Date().toLocaleDateString("en-CA",{timeZone:NZ_TZ});
               const displayed=planView==="today"
-                ?planned.filter(p=>p.scheduled_datetime&&new Date(p.scheduled_datetime).toLocaleDateString("en-CA",{timeZone:NZ_TZ})===todayNZ)
-                :planned;
+                ?planned.filter(p=>p.status!=="cancelled"&&p.scheduled_datetime&&new Date(p.scheduled_datetime).toLocaleDateString("en-CA",{timeZone:NZ_TZ})===todayNZ)
+                :planned.filter(p=>p.status!=="cancelled");
               return(
                 <div style={{maxHeight:440,overflowY:"auto"}}>
                   {displayed.length===0
